@@ -169,6 +169,15 @@ gamm_cfg <- list(
 
     min_trials_grp = 20L, # minimum trials after QC, per ROI or per channel
 
+    # -- Laser design (add_laser_terms() in helpers/gamm_combo_core.R) ----
+    # Laser power enters as a within-person part plus a between-person part
+    # for each design: "calibrated" (one intensity per person, set
+    # individually) and "fixed" (the same levels for everyone). Detected per
+    # experiment from the training data; the screen prints the result.
+    # Override if detection is wrong (names = experiment_id), e.g.
+    #   laser_design = c("2" = "calibrated"),
+    laser_design = NULL,
+
     # -- Combo Screening Scope ----
     # sizes = 1L -> single-metric models only
     # sizes = c(1L, 2L) -> add pairwise interaction screening

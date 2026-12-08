@@ -62,8 +62,16 @@ refit_formula <- function(mod, data, k_max = 10, drop_vars = character(0)) {
       if (n_distinct(data[[vars[1]]]) > 1) out <- c(out, l)
       next
     }
+    # A numeric term with no variance in this subset (e.g. the laser
+    # between-person term of a design absent from a LOEO fold) is dropped.
+    if (length(vars) == 1 && is.numeric(data[[vars]]) &&
+        !isTRUE(stats::sd(data[[vars]], na.rm = TRUE) > 0)) next
     if (fn == "s" && length(vars) == 1) {
-      out <- c(out, smooth_or_linear(vars, data[[vars]], k_max = k_max))
+      sm <- smooth_or_linear(vars, data[[vars]], k_max = k_max)
+      # keep the cubic regression spline basis of the laser terms
+      if (grepl("bs\\s*=\\s*['\"]cr['\"]", l) && startsWith(sm, "s("))
+        sm <- sub("\\)$", ", bs = \"cr\")", sm)
+      out <- c(out, sm)
       next
     }
     if (fn == "" && length(vars) == 1 && is.factor(data[[vars]])) {
@@ -90,7 +98,7 @@ refit_pair <- function(mod, data, metric_z, cfg, baseline = TRUE, drop_vars = ch
   data <- to_fit_frame(data)
   mv <- model_metric_vars(mod, metric_z)
   m <- fit_bam(refit_formula(mod, data, cfg$k_max, drop_vars = drop_vars), data, cfg)
-  m$zscale <- mod$zscale; m$gamm_meta <- mod$gamm_meta
+  m$zscale <- mod$zscale; m$gamm_meta <- mod$gamm_meta; m$laser_spec <- mod$laser_spec
   b <- if (baseline) fit_bam(refit_formula(mod, data, cfg$k_max, drop_vars = c(mv, drop_vars)), data, cfg) else NULL
   list(metric = m, base = b)
 }

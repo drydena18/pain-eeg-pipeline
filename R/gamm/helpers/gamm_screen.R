@@ -39,7 +39,8 @@
 #      from it (_within_z); both enter the model, and the p-value written to
 #      gamm_fitted is for primary_part (default "between": does a person's
 #      typical value predict how much pain they report?).
-#   4. Base model: pain_rating ~ s(laser_power_z) + s(trial_index_z) + age_z
+#   4. Base model: pain_rating ~ <laser terms: within + between by design,
+#      see add_laser_terms() in gamm_combo_core.R> + s(trial_index_z) + age_z
 #      (a covariate with < 3 unique values enters linearly)
 #      [+ sex] [+ cap_size] [+ s(global_subjid, bs="re")]
 #      [+ s(experiment_id, bs="re")]
@@ -254,6 +255,14 @@ run_gamm_screen <- function(level = c("source", "channel"), cfg = gamm_cfg) {
                      function(cn) c(mean = mean(df[[cn]], na.rm = TRUE),
                                     sd = stats::sd(df[[cn]], na.rm = TRUE)))
 
+    # Laser: within / between split by stimulus design (add_laser_terms(),
+    # gamm_combo_core.R)
+    laser_map  <- laser_design_map(df, cfg$laser_design)
+    laser_spec <- list(design_map = laser_map)
+    df <- droplevels(add_laser_terms(df, laser_map))
+    message("  Laser design: ", paste(sprintf("exp %s = %s", names(laser_map), laser_map),
+                                      collapse = ", "))
+
     split_bw <- identical(decomposition, "between_within")
     metrics_present <- character(0)
     dropped <- character(0)
@@ -298,9 +307,9 @@ run_gamm_screen <- function(level = c("source", "channel"), cfg = gamm_cfg) {
 
     base_formula <- as.formula(paste(
       "pain_rating ~",
-      smooth_or_linear("laser_power_z", df$laser_power_z, k_max = cfg$k_max), "+",
-      smooth_or_linear("trial_index_z", df$trial_index_z, k_max = cfg$k_max), "+",
-      paste(c(fixed_terms, re_terms), collapse = " + ")
+      paste(c(laser_formula_terms(df, k_max = cfg$k_max),
+              smooth_or_linear("trial_index_z", df$trial_index_z, k_max = cfg$k_max),
+              fixed_terms, re_terms), collapse = " + ")
     ))
 
     # -- Combos ----
@@ -314,6 +323,7 @@ run_gamm_screen <- function(level = c("source", "channel"), cfg = gamm_cfg) {
       metrics    <- combos$metrics[[i]]
 
       fit <- fit_gamm_combo(
+        laser_spec   = laser_spec,
         data         = df,
         level        = level,
         group_value  = this_unit,
