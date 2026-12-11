@@ -306,7 +306,7 @@
     },
     "clusters": {
       "enabled": true,
-      "stim_side": "right",
+      "stim_side": "left",
       "min_channels": 2,
       "lateral": {
         "S1": { "left": ["C3", "CP1", "CP5"], "right": ["C4", "CP2", "CP6"] }

@@ -47,12 +47,12 @@ library(stringr)
 library(purrr)
 library(tibble)
 
-source("merge_defaults.R")
-source("helpers/read_helpers.R")
-source("helpers/db_write_helpers.R")
-source("helpers/alignment_helpers.R")
-source("helpers/split_helpers.R")
-source("helpers/laterality_helpers.R")
+source("/home/UWO/darsenea/Documents/GitHub/pain-alpha-dynamics/R/merge/merge_defaults.R")
+source("/home/UWO/darsenea/Documents/GitHub/pain-alpha-dynamics/R/merge/helpers/read_helpers.R")
+source("/home/UWO/darsenea/Documents/GitHub/pain-alpha-dynamics/R/merge/helpers/db_write_helpers.R")
+source("/home/UWO/darsenea/Documents/GitHub/pain-alpha-dynamics/R/merge/helpers/alignment_helpers.R")
+source("/home/UWO/darsenea/Documents/GitHub/pain-alpha-dynamics/R/merge/helpers/split_helpers.R")
+source("/home/UWO/darsenea/Documents/GitHub/pain-alpha-dynamics/R/merge/helpers/lateral_helpers.R")
 
 # =============================================================================
 # CONNECT + SCHEMA

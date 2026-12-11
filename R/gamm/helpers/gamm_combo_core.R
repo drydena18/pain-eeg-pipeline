@@ -206,6 +206,94 @@ add_between_within <- function(df, metric_z, subj = "global_subjid") {
   df
 }
 
+# =============================================================================
+# Laser power: within / between split by stimulus design (V4, Dec 2026)
+# -----------------------------------------------------------------------------
+# CNED experiments deliver laser energy in two ways:
+#   "calibrated": one intensity per participant, set individually
+#                 (26ByBiosemi, 39ByBP, 30ByANT, 65ByANT). Between people the
+#                 energy partly reflects pain sensitivity (more sensitive ->
+#                 less energy), so a higher setting does not mean a higher
+#                 rating (person-level r = -0.5 in 26ByBiosemi and 30ByANT).
+#   "fixed"     : the same levels for everyone, varied within person
+#                 (29ByANT, 142ByBiosemi, 223ByBP): more energy, more pain.
+# A single s(laser_power_z) mixes the two. With a subject random intercept it
+# is learnt from within-person variation, and predicting NEW people applies
+# that positive slope between people - in the wrong direction for calibrated
+# designs. Laser therefore enters as
+#     s(laser_power_within_z)   this trial's energy vs the person's mean
+#   + s(laser_between_cal_z)    person's mean energy, calibrated designs
+#   + s(laser_between_fix_z)    person's mean energy, fixed designs
+# laser_between_<cal|fix>_z holds the between part for rows of that design
+# and 0 elsewhere; the experiment random effect absorbs the constant this
+# gives the other design's rows (design is a property of the experiment).
+# No laser_design main effect: calibrated rows all have
+# laser_power_within_z = 0 and fixed rows never do, so s(laser_power_within_z)
+# already separates the designs, and a design factor on top made the model
+# unidentifiable ("S[[1]] matrix is not +ve definite", Dec 2026).
+# Masked columns (rather than s(.., by = design)) let smooth_or_linear()
+# fall back to a linear term when a design has fewer than 3 distinct person
+# means. Terms without variance are left out.
+# =============================================================================
+LASER_DESIGNS <- c("calibrated", "fixed")
+LASER_TERMS   <- c("laser_power_within_z", "laser_between_cal_z", "laser_between_fix_z")
+
+# Experiment -> design, from TRAINING rows: "calibrated" when most people got
+# a single intensity and intensities differ between people; else "fixed".
+# override: named character vector (names = experiment_id), e.g.
+# gamm_cfg$laser_design = c("2" = "calibrated").
+laser_design_map <- function(df, override = NULL) {
+  per_exp <- df %>%
+    mutate(exp_chr = as.character(experiment_id)) %>%
+    group_by(exp_chr, global_subjid) %>%
+    summarise(n_lev = n_distinct(laser_power), m = mean(laser_power), .groups = "drop") %>%
+    group_by(exp_chr) %>%
+    summarise(single = stats::median(n_lev) <= 1,
+              varies = isTRUE(stats::sd(m) > 0), .groups = "drop")
+  map <- setNames(ifelse(per_exp$single & per_exp$varies, "calibrated", "fixed"),
+                  per_exp$exp_chr)
+  if (!is.null(override)) {
+    ov <- override[names(override) %in% names(map)]
+    bad <- setdiff(unique(as.character(ov)), LASER_DESIGNS)
+    if (length(bad) > 0) stop("gamm_cfg$laser_design: unknown design(s) ", paste(bad, collapse = ", "))
+    map[names(ov)] <- as.character(ov)
+  }
+  map
+}
+
+# Adds laser_power_between_z / laser_power_within_z (via add_between_within),
+# laser_design and laser_between_<cal|fix>_z. Needs laser_power_z, scaled
+# with the TRAINING mean / SD. Rows of an experiment missing from `map` get
+# NA (they cannot be predicted).
+add_laser_terms <- function(df, map) {
+  df <- add_between_within(df, "laser_power_z")
+  d <- unname(map[as.character(df$experiment_id)])
+  df$laser_design <- factor(d, levels = LASER_DESIGNS)
+  df$laser_between_cal_z <- ifelse(is.na(d), NA_real_,
+                                   ifelse(d == "calibrated", df$laser_power_between_z, 0))
+  df$laser_between_fix_z <- ifelse(is.na(d), NA_real_,
+                                   ifelse(d == "fixed", df$laser_power_between_z, 0))
+  df
+}
+
+# Laser terms for the base formula (those with variance in df), as cubic
+# regression splines. The laser columns have few distinct values (9-15) and
+# a spike at 0 (every calibrated trial has laser_power_within_z = 0); the
+# default thin-plate basis was numerically unstable on that ("S[[1]] matrix
+# is not +ve definite", Dec 2026). cr places its knots at the observed values.
+laser_smooth <- function(v, x, k_max = 10, k_min = 3) {
+  if (length(unique(na.omit(x))) < k_min) return(v)
+  sprintf('s(%s, bs = "cr", k = %d)', v, as.integer(safe_k(x, k_max = k_max, k_min = k_min)))
+}
+laser_formula_terms <- function(df, k_max = 10) {
+  out <- character(0)
+  for (v in LASER_TERMS) {
+    if (isTRUE(stats::sd(df[[v]], na.rm = TRUE) > 0))
+      out <- c(out, laser_smooth(v, df[[v]], k_max = k_max))
+  }
+  out
+}
+
 # Folder for one unit's .rds files. between_within (the default) keeps the
 # original layout; pooled gets its own sub-folder so the two never collide.
 model_out_dir <- function(out_dir, level, unit, decomposition = "between_within") {
@@ -397,7 +485,8 @@ fit_gamm_combo <- function(data, level, group_value, metrics, base_formula, mode
                            feature_set = NA_character_, nthreads = 4L,
                            discrete = FALSE, zscale = NULL,
                            decomposition = "pooled", primary_part = "between",
-                           covariate_fill = NULL) {
+                           covariate_fill = NULL,
+                           laser_spec = NULL) {
 
   formula_use <- build_combo_formula(base_formula, metrics, data,
                                      tensor_pairs = tensor_pairs, k_max = k_max,
@@ -421,6 +510,9 @@ fit_gamm_combo <- function(data, level, group_value, metrics, base_formula, mode
     raw <- c("age", "laser_power", "trial_index", sub("_z$", "", metrics))
     mod$zscale <- zscale[intersect(raw, names(zscale))]
   }
+  # Experiment -> laser design map, needed to rebuild the laser terms for
+  # held-out people (prepare_holdout)
+  mod$laser_spec <- laser_spec
   mod$covariate_fill <- covariate_fill
   mod$gamm_meta <- list(level = level, group_value = group_value, model_name = model_name,
                         metrics = metrics, feature_set = feature_set,

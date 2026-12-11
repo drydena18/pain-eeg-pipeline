@@ -290,7 +290,7 @@ metric_grid <- function(mod, var, n = 200, probs = c(0.01, 0.99)) {
 # Random-effect smooths are excluded, so the prediction is for a typical
 # subject in a typical experiment, not for any particular one.
 marginal_lpmatrix <- function(mod, grid, fix = list(),
-                              marginal_over = c("sex", "sex_o", "cap_size")) {
+                              marginal_over = c("sex", "sex_o", "cap_size", "laser_design")) {
   mf <- mod$model
   re <- smooth_labels_re(mod)
   re_vars <- unique(unlist(lapply(mod$smooth[vapply(mod$smooth, function(s)
@@ -411,7 +411,7 @@ predict_population <- function(mod, newdata) {
 
   out <- rep(NA_real_, nrow(newdata))
   ok <- rep(TRUE, nrow(newdata))
-  for (v in c("sex", "sex_o", "cap_size")) {
+  for (v in c("sex", "sex_o", "cap_size", "laser_design")) {
     if (v %in% names(mf) && is.factor(mf[[v]]))
       ok <- ok & as.character(newdata[[v]]) %in% levels(mf[[v]])
   }
@@ -476,6 +476,9 @@ prepare_holdout <- function(data_con, level, unit, metric_z, mod, cfg) {
            trial_index_z = z(trial_index, "trial_index"),
            !!metric_z := z(.data[[raw]], raw),
            across(c(global_subjid, experiment_id, sex, cap_size), as.character))
+  # Laser terms from the design map stored on the model (V4 models). A
+  # held-out person's mean energy comes from their own trials.
+  if (!is.null(mod$laser_spec)) df <- add_laser_terms(df, mod$laser_spec$design_map)
   # Split: a held-out person's mean comes from their own trials, exactly as
   # for training subjects.
   if (identical(mod$gamm_meta$decomposition, "between_within"))
