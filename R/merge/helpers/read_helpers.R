@@ -4,6 +4,13 @@
 # Readers for the small per-experiment inputs (behaviour, participants,
 # cap size, epoch metadata) and discovery of per-subject pipeline files.
 #
+# V3 (Dec 2026):
+#   - read_behavioural_file() also returns rated_trial: the trial index the
+#     stimulated-hand ranges in stim_laterality.csv refer to. Taken from a
+#     rated_trial column when the file has one (95ByBP's epoch-level file:
+#     the authors' 1..80 rated-trial index, NA on unrated epochs), otherwise
+#     equal to trial.
+#
 # V2 (Oct 2026):
 #   - read_spectral_file() / read_source_file() removed. Trial- and
 #     subject-level feature CSVs are now ingested directly by DuckDB
@@ -57,7 +64,9 @@ harmonize_sex <- function(x) {
 # read_behavioural_file()
 # -----------------------------------------------------------------------------
 # File name must start with the experiment name: <experiment_name>_behaviour.csv
-# Returns: subjid, trial, laser_power, pain_rating, experiment_name, experiment_id
+# Returns: subjid, trial, rated_trial, laser_power, pain_rating,
+#          experiment_name, experiment_id
+#   rated_trial: the file's rated_trial column if it has one, else = trial.
 # =============================================================================
 read_behavioural_file <- function(file_path, experiment_lookup) {
   exp_name <- str_remove(basename(file_path), "_behaviour\\.csv$")
@@ -81,11 +90,13 @@ read_behavioural_file <- function(file_path, experiment_lookup) {
   if (length(missing) > 0) {
     stop("Behavioural file missing required columns (", paste(missing, collapse = ", "), "): ", file_path)
   }
+  if (!"rated_trial" %in% names(df)) df$rated_trial <- df$trial
 
   df %>%
     transmute(
       subjid          = as.integer(subjid),
       trial           = as.integer(trial),
+      rated_trial     = suppressWarnings(as.integer(rated_trial)),
       laser_power     = suppressWarnings(as.numeric(laser_power)),
       pain_rating     = suppressWarnings(as.numeric(pain_rating)),
       experiment_name = exp_name,

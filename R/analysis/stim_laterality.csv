@@ -1,0 +1,12 @@
+experiment_name,subjid,trial_from,trial_to,stim_side,note
+26ByBiosemi,,,,left,Exp 1; Zhao et al. 2025 Sci Data Table 1
+29ByANT,,,,left,Exp 2; Table 1
+39ByBP,,,,left,Exp 3; Table 1
+30ByANT,,,,right,Exp 4; Table 1
+65ByANT,,,,right,Exp 5; Table 1
+95ByBP,,1,40,left,Exp 6 (both hands); ses-1 to ses-3 left hand dorsum; stored order fixed; corresponding author Dec 2026
+95ByBP,,41,80,right,Exp 6 (both hands); ses-4 to ses-6 right hand dorsum; corresponding author Dec 2026
+142ByBiosemi,,,,left,Exp 7; Table 1
+223ByBP,,,,left,Exp 8; Table 1
+29ByBP,,,,left,Exp 9; Table 1
+29ByBP,13,,,right,Exp 9 exception; Table 1: right hand for sub013

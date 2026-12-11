@@ -5,6 +5,7 @@
 #
 # Tables (see helpers/db_write_helpers.R):
 #   subjects, trials                      behaviour + participants + cap size
+#                                         (+ trials.stim_side: stimulated hand)
 #   epochs                                07_epoch metadata (event code, low/high)
 #   alignment_qc                          one row per subject: trial-alignment status
 #   spectral_metrics, source_metrics      trial x channel / ROI features (long)
@@ -14,10 +15,17 @@
 #   ingest_log                            file -> rows provenance
 #   subject_split                         train / holdout (persistent, never dropped)
 #
-# V3 (Nov 2026): experiments in merge_cfg$bilateral_experiments (both hands
-#   stimulated, hand per trial unknown) lose their lateral cluster rows
-#   (S1_contra / S1_ipsi) inside the same ingest transaction
-#   (helpers/lateral_helpers.R). Single electrodes and SM_furman are kept.
+# V4 (Dec 2026): stimulated hand per trial (helpers/laterality_helpers.R).
+#   - Step 1 assigns trials.stim_side from merge_cfg$laterality_file (hand per
+#     experiment, per rated-trial range for 95ByBP, per subject for 29ByBP
+#     sub-013). 95ByBP ranges use the behaviour file's rated_trial (authors'
+#     1..80 index), not the epoch index.
+#   - Step 4b derives <Region>_contra / <Region>_ipsi rows per trial from the
+#     hemisphere-named units (S1_left / S1_right; source S1_lh / S1_rh).
+#   - Removed: the V3 bilateral_experiments drop (95ByBP / 29ByBP lost their
+#     lateral cluster rows because the hand per trial was unknown; it is now
+#     known) and the trailing laser_power == 0 row drop (95ByBP's behaviour
+#     file is now epoch-level: tests/build_95ByBP_epoch_behaviour.R).
 #
 # V2 (Oct 2026), feature set v3.1:
 #   - Fixes: subejcts_df typo (crash), cap_size never joined (crash),
@@ -44,7 +52,7 @@ source("helpers/read_helpers.R")
 source("helpers/db_write_helpers.R")
 source("helpers/alignment_helpers.R")
 source("helpers/split_helpers.R")
-source("helpers/lateral_helpers.R")
+source("helpers/laterality_helpers.R")
 
 # =============================================================================
 # CONNECT + SCHEMA
@@ -89,6 +97,10 @@ behaviour_all <- behaviour_all %>%
   mutate(global_subjid = sprintf("E%02d_S%03d", experiment_id, subjid))
 
 message("  Rows: ", nrow(behaviour_all), "  Subjects: ", n_distinct(behaviour_all$global_subjid))
+
+# -- Stimulated hand per trial (stim_laterality.csv) ----
+lat_tbl <- read_laterality_file(merge_cfg$laterality_file, exp_lookup)
+behaviour_all <- assign_stim_side(behaviour_all, lat_tbl, on_missing = merge_cfg$laterality_missing)
 
 # Subjects with any rating outside merge_cfg$rating_range are excluded from
 # every EEG table (behaviour and split are kept, as for alignment failures).
@@ -146,7 +158,7 @@ message("  Subjects: ", nrow(subjects_df),
         "  missing age: ", sum(is.na(subjects_df$age)),
         "  missing sex: ", sum(is.na(subjects_df$sex)))
 
-trials_df <- behaviour_all %>% transmute(global_subjid, trial, trial_index, laser_power, pain_rating)
+trials_df <- behaviour_all %>% transmute(global_subjid, trial, trial_index, laser_power, pain_rating, stim_side)
 
 upsert_subjects(con, subjects_df)
 upsert_trials(con, trials_df)
@@ -181,17 +193,6 @@ ingest_spec <- list(
   spectral_subject = list(table = "spectral_subject_metrics", key = c(channel = "chan_label")),
   source_subject   = list(table = "source_subject_metrics",   key = c(roi = "roi"))
 )
-
-# Bilateral-stimulation experiments: lateral cluster rows are dropped at ingest
-bilateral_exps <- merge_cfg$bilateral_experiments
-if (is.null(bilateral_exps)) bilateral_exps <- character(0)
-lateral_pattern <- merge_cfg$lateral_unit_pattern
-if (is.null(lateral_pattern)) lateral_pattern <- "_(contra|ipsi)$"
-if (length(bilateral_exps) > 0)
-  message("  Bilateral experiments (lateral units '", lateral_pattern, "' dropped): ",
-          paste(bilateral_exps, collapse = ", "))
-n_lateral_dropped <- 0
-lateral_subjects  <- character(0)
 
 qc_rows <- vector("list", nrow(all_subjects))
 n_ingested_rows <- 0
@@ -243,11 +244,8 @@ for (i in seq_len(nrow(all_subjects))) {
         log_ingest(con, gsid, kind, p, n, merge_cfg$feature_set)
         n_sub <- n_sub + n
       }
-      n_lat <- 0
-      if (all_subjects$experiment_name[i] %in% bilateral_exps)
-        n_lat <- drop_lateral_units(con, gsid, pattern = lateral_pattern)
       dbCommit(con)
-      list(n = n_sub - n_lat, n_lat = n_lat)
+      n_sub
     }, error = function(e) {
       try(dbRollback(con), silent = TRUE)
       structure(conditionMessage(e), class = "ingest_error")
@@ -258,11 +256,7 @@ for (i in seq_len(nrow(all_subjects))) {
       a$reason <- as.character(res)
     } else {
       ingested <- TRUE
-      n_ingested_rows <- n_ingested_rows + res$n
-      if (res$n_lat > 0) {
-        n_lateral_dropped <- n_lateral_dropped + res$n_lat
-        lateral_subjects  <- c(lateral_subjects, gsid)
-      }
+      n_ingested_rows <- n_ingested_rows + res
     }
   }
 
@@ -292,13 +286,35 @@ if (nrow(problems) > 0) {
   }
 }
 message("  Feature rows written: ", format(n_ingested_rows, big.mark = ","))
-if (length(bilateral_exps) > 0)
-  message("  Lateral cluster rows dropped (bilateral experiments): ",
-          format(n_lateral_dropped, big.mark = ","), " rows from ", length(lateral_subjects), " subject(s)")
 
 has_eeg_files <- nrow(files_df) > 0
 if (has_eeg_files && sum(qc_df$ingested) == 0) {
   stop("EEG outputs were found but no subject was ingested — see alignment_qc.")
+}
+
+# =============================================================================
+# STEP 4b: CONTRALATERAL / IPSILATERAL UNITS — per trial, from trials.stim_side
+# =============================================================================
+message("\n== Step 4b: Contra / ipsi units ==")
+lat_targets <- list(
+  spectral = list(trial = "spectral_metrics", subject = "spectral_subject_metrics",
+                  unit = "channel", legacy = merge_cfg$legacy_lateral_names),
+  source   = list(trial = "source_metrics",   subject = "source_subject_metrics",
+                  unit = "roi",     legacy = NULL))
+
+for (lvl in names(lat_targets)) {
+  units <- merge_cfg$lateral_units[[lvl]]
+  if (length(units) == 0) next
+  tg <- lat_targets[[lvl]]
+  r <- derive_contra_ipsi(con, tg$trial, tg$subject, tg$unit, units, legacy_names = tg$legacy)
+  for (k in seq_len(nrow(r))) {
+    message(sprintf("  %-8s %s_contra/_ipsi: %s trial rows, %d subject rows; subject level skipped for %d subject(s) (both hands or hand unknown)",
+                    lvl, r$region[k], format(r$trial_rows[k], big.mark = ","),
+                    as.integer(r$subject_rows[k]), r$subject_level_skipped[k]))
+    if (r$hemi_trial_rows[k] > 0 && r$trial_rows[k] == 0)
+      stop(lvl, ": ", r$left[k], "/", r$right[k], " rows exist but no contra/ipsi rows were derived; ",
+           "is stim_laterality.csv filled in?")
+  }
 }
 
 # =============================================================================

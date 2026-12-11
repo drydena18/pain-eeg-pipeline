@@ -4,9 +4,12 @@
 # Configuration for the merge stage (merge_core.R). Run merge_core.R from
 # R/merge/ (see R_README.md, Run Sequence).
 #
-# V3 (Nov 2026): bilateral_experiments / lateral_unit_pattern. 95ByBP and
-#   29ByBP stimulated both hands with no per-trial hand information, so their
-#   lateral cluster rows (S1_contra / S1_ipsi) are dropped at ingest.
+# V4 (Dec 2026): stimulated hand per trial (laterality_file,
+#   laterality_missing, lateral_units, legacy_lateral_names). Replaces V3's
+#   bilateral_experiments / lateral_unit_pattern: 95ByBP's hand per trial is
+#   now known (rated trials 1-40 left, 41-80 right; corresponding author) and
+#   29ByBP is left-hand except sub-013 (Zhao et al. 2025, Table 1), so their
+#   contra / ipsi rows are derived instead of dropped.
 #
 # V2 (Oct 2026) — matches pipeline feature set v3.1 (spectral_core.m 3.1.0,
 # source_core.py 4.1.0):
@@ -28,6 +31,33 @@ merge_cfg <- list(
     behav_dir = "/home/UWO/darsenea/Documents/GitHub/pain-alpha-dynamics/R/data/behaviour",
 
     cap_size_file = "/home/UWO/darsenea/Documents/GitHub/pain-alpha-dynamics/R/data/cap_size.csv",
+
+    # -- Stimulated Hand (contra / ipsi assignment) ----
+    # One row per experiment, per trial range (95ByBP: rated trials 1-40 left,
+    # 41-80 right) or per subject (29ByBP sub-013 right). Trial ranges refer
+    # to the behaviour file's rated_trial column when it has one (95ByBP's
+    # epoch-level file), else to trial. helpers/laterality_helpers.R
+    laterality_file = "/home/UWO/darsenea/Documents/GitHub/pain-alpha-dynamics/R/analysis/stim_laterality.csv",
+
+    # "stop": the merge stops if any rated trial has no known hand. "warn": such
+    # trials get no contra/ipsi rows and are listed in the log. Unrated epochs
+    # (rated_trial blank) never count as missing.
+    laterality_missing = "stop",
+
+    # Hemisphere-named units -> <Region>_contra / <Region>_ipsi, per trial.
+    #   spectral: clusters from spectral.clusters.fixed (tools/set_hemisphere_clusters.py)
+    #   source: <ROI>_lh / <ROI>_rh from source.roi.hemisphere_split
+    # Add regions here (e.g. source M1 = c(left = "M1_lh", right = "M1_rh")).
+    lateral_units = list(
+        spectral = list(S1 = c(left = "S1_left", right = "S1_right")),
+        source = list(S1 = c(left = "S1_lh", right = "S1_rh"))
+    ),
+
+    # Spectral outputs made BEFORE the switch (S1_contra / S1_ipsi only).
+    # Valid ONLY if every experiment ran with stim_side = "right".
+    # NULL = the merge stops and asks for a spectral rerun
+    legacy_lateral_names = NULL,
+    # legacy_lateral_names = c(S1_contra = "S1_left", S1_ipsi = "S1_right"),
 
     # -- Output database ----
     data_db_path = "/cifs/seminowicz/eegPainDatasets/CNED/da-analysis/db/data.duckdb",
@@ -65,16 +95,6 @@ merge_cfg <- list(
     #     shift breaks ~half the trials).
     # Status per subject is written to alignment_qc either way.
     exclude_misaligned = TRUE,
-
-    # -- Bilateral-stimulation experiments ----
-    # Both hands stimulated, hand per trial unknown. Spectral labels lateral
-    # clusters for a RIGHT-hand stimulus (S1_contra = left hemisphere), which
-    # is wrong for about half of these trials, so channel-level rows whose
-    # label matches lateral_unit_pattern are dropped at ingest for these
-    # experiments. Single electrodes and non-lateral clusters (SM_furman) are
-    # kept. character(0) = keep everything.
-    bilateral_experiments = c("95ByBP", "29ByBP"),
-    lateral_unit_pattern  = "_(contra|ipsi)$",
 
     # -- Rating range ----
     # Subjects with ANY rating outside this range (data-entry errors, e.g. a

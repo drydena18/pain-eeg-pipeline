@@ -56,8 +56,11 @@ init_data_schema <- function(con) {
       trial_index   INTEGER,
       laser_power   DOUBLE,
       pain_rating   DOUBLE,
+      stim_side     VARCHAR,
       PRIMARY KEY (global_subjid, trial)
     )")
+
+  dbExecute(con, "ALTER TABLE trials ADD COLUMN  IF NOT EXISTS stim_side VARCHAR")
 
   dbExecute(con, "
     CREATE TABLE IF NOT EXISTS epochs (

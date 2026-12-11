@@ -19,6 +19,11 @@
 # This file owns the long-to-wide PIVOT so the GAMM scripts never see
 # long-format data or write SQL themselves.
 #
+# V3.1 (Dec 2026):
+#   - load_metrics_wide() also returns t.stim_side (stimulated hand per
+#     trial, merge_core.R V4), e.g. for a hand covariate in 95ByBP, the one
+#     experiment that stimulated both hands within a subject.
+#
 # V3 (Nov 2026):
 #   - apply_channel_units(): channel-level units are electrodes AND electrode
 #     clusters (spectral_core.m >= 3.2.0 writes cluster rows into the channel
@@ -239,7 +244,7 @@ load_metrics_wide <- function(con, level = c("source", "channel"), unit,
     SELECT
       s.global_subjid, s.subjid, s.subjid_uid, s.experiment_id, s.experiment_name,
       s.age, s.sex, s.cap_size,
-      t.trial, t.trial_index, t.laser_power, t.pain_rating,
+      t.trial, t.trial_index, t.laser_power, t.pain_rating, t.stim_side,
       w.%1$s,
       w.* EXCLUDE (global_subjid, trial, %1$s)
     FROM wide_metrics w
